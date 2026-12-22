@@ -55,6 +55,23 @@ jobs:
             exit 1
           fi
 
+      - name: Where the project folder pulls from
+        run: |
+          # Verdicts only: a remote URL can hold a token and these logs are public.
+          ssh -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new \
+            "$SSH_USER@$SSH_HOST" 'bash -s' <<'EOF'
+          cd ~/zavodik || exit 1
+          if ! top=$(git rev-parse --show-toplevel 2>/dev/null); then echo GIT_NONE; exit 0; fi
+          [ "$top" = "$(pwd -P)" ] && echo GIT_HERE || echo GIT_PARENT
+          case "$(git remote get-url origin 2>/dev/null | tr A-Z a-z)" in
+            '') echo ORIGIN_NONE ;;
+            *sk0rua/zavodik|*sk0rua/zavodik.git) echo ORIGIN_FORK ;;
+            *romirom11/website-factory|*romirom11/website-factory.git) echo ORIGIN_UPSTREAM ;;
+            *) echo ORIGIN_OTHER ;;
+          esac
+          EOF
+
       - name: Remove key
         if: always()
         run: rm -f "$RUNNER_TEMP/key" "$RUNNER_TEMP/key.pub"
