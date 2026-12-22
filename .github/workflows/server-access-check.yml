@@ -1,0 +1,60 @@
+name: Server access check
+
+# Read-only: proves that GitHub Actions can log in to the server with the
+# SSH_PRIVATE_KEY secret. Changes nothing there. The repository is public, so
+# are these logs: print verdicts only, never server file names or contents.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/server-access-check.yml']
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SSH_HOST: zavodik.skor.agency
+      SSH_USER: zavodik
+    steps:
+      - name: Secret is present and is a usable key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$SSH_PRIVATE_KEY" ]; then
+            echo "::error::SECRET_MISSING: SSH_PRIVATE_KEY is not set or is empty"
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$RUNNER_TEMP/key"
+          if ! ssh-keygen -y -P '' -f "$RUNNER_TEMP/key" > "$RUNNER_TEMP/key.pub" 2>/dev/null; then
+            echo "::error::KEY_INVALID: not a private key, or it has a passphrase"
+            exit 1
+          fi
+          echo "KEY_OK"
+
+      - name: Port 22 answers
+        if: ${{ !cancelled() }}
+        run: |
+          echo "Resolved: $(getent ahostsv4 "$SSH_HOST" | awk '{print $1}' | sort -u | tr '\n' ' ')"
+          if ! timeout 15 bash -c "exec 3<>/dev/tcp/$SSH_HOST/22; head -c 4 <&3 | grep -q SSH-"; then
+            echo "::error::PORT_UNREACHABLE: no SSH answer on port 22"
+            exit 1
+          fi
+          echo "PORT_OK"
+
+      - name: Log in
+        run: |
+          if ! ssh -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new \
+              "$SSH_USER@$SSH_HOST" \
+              'echo LOGIN_OK; if [ -d ~/zavodik/ ]; then echo PROJECT_DIR_OK; else echo PROJECT_DIR_MISSING; fi'; then
+            echo "::error::LOGIN_FAILED: see the ssh message above"
+            exit 1
+          fi
+
+      - name: Remove key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/key" "$RUNNER_TEMP/key.pub"
